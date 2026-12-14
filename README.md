@@ -83,6 +83,7 @@ missing, and reads it at game start.
 | `Event` | `false` | Half prices, for when the game's event discounts fertilizer. The original's file had `true` |
 | `AddMissing` | `true` | Buy the fertilizers the hunter doesn't have. With `false` only the ones in use are refilled |
 | `HubOnly` | `true` | Check the save only while no quest is set. With `false` it's checked during quests too |
+| `Fertilizers` | `["Plant", "Fungi", "BugHoney", "Growth"]` | The fertilizers to buy and refill: Plant Harvest Up, Fungi Harvest Up, Bug/Honey Harvest Up, Growth Up. Leave out the ones your crops don't need, for example `["Plant", "Growth"]` while you only grow plants. Those left out are never bought and run out on their own |
 
 `Toggle` from the original's file is ignored, as the original ignored it.
 
@@ -146,7 +147,7 @@ doesn't count.
 
 ## Building
 
-The Makefile uses the Rust and MinGW toolchain in `~/workdir/elden/ERBetterLod/.toolchain`. Run `make toolchain`
+The Makefile uses the Rust and MinGW toolchain in `~/workdir/modding/elden/ERBetterLod/.toolchain`. Run `make toolchain`
 there first if it's missing, or point `TOOLCHAIN` at another copy.
 
 ```sh

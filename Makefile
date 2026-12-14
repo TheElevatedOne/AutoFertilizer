@@ -1,5 +1,5 @@
 # Uses ERBetterLod's toolchain, so there's only one copy of it. Run `make toolchain` there first.
-TOOLCHAIN    ?= $(HOME)/workdir/elden/ERBetterLod/.toolchain
+TOOLCHAIN    ?= $(HOME)/workdir/modding/elden/ERBetterLod/.toolchain
 export RUSTUP_HOME := $(TOOLCHAIN)/rustup
 export CARGO_HOME  := $(TOOLCHAIN)/cargo
 export PATH  := $(TOOLCHAIN)/mingw/usr/bin:$(PATH)

@@ -94,7 +94,7 @@ mod plugin {
 
             // Twice the time between checks, and some more for a slow frame or a loading screen.
             let max_step = (config.check_rate / 1000 * 2 + 10).min(u32::MAX as u64) as u32;
-            let settings = Settings { event: config.event, add_missing: config.add_missing, max_step };
+            let settings = Settings { event: config.event, add_missing: config.add_missing, wanted: config.wanted(), max_step };
             let mut lines = Vec::new();
             let result = panic::catch_unwind(AssertUnwindSafe(|| {
                 let roots = Roots { save: base + SAVE_ROOT_RVA, quest: config.hub_only.then_some(base + QUEST_ROOT_RVA) };
@@ -120,11 +120,12 @@ mod plugin {
             log!("{problem}");
         }
         log!(
-            "checking every {} ms{}, event prices {}, missing fertilizers {}",
+            "checking every {} ms{}, event prices {}, missing fertilizers {}, fertilizers used: {}",
             config.check_rate,
             if config.hub_only { " while no quest is set" } else { "" },
             if config.event { "on" } else { "off" },
-            if config.add_missing { "are bought" } else { "are left alone" }
+            if config.add_missing { "are bought" } else { "are left alone" },
+            config.fertilizers.join(", ")
         );
         config
     }

@@ -16,8 +16,11 @@ pub struct Item {
     pub count: u32,
 }
 
-/// The four fertilizers the plugin keeps going.
+/// The four fertilizers the plugin keeps going: Plant Harvest Up, Fungi Harvest Up, Bug/Honey
+/// Harvest Up and Growth Up.
 pub const KINDS: [u32; 4] = [2, 4, 6, 8];
+/// Their names in the config's `Fertilizers` list, in the order of `KINDS`.
+pub const NAMES: [&str; 4] = ["Plant", "Fungi", "BugHoney", "Growth"];
 /// Quests a fertilizer lasts at most.
 pub const MAX_REMAIN: u32 = 9;
 /// Quests one refill adds.
@@ -58,6 +61,7 @@ pub fn plan_fertilize(
     points: u32,
     event: bool,
     add_missing: bool,
+    wanted: [bool; 4],
     force: bool,
 ) -> Option<Plan> {
     let mut remain = [0u32; 4];
@@ -66,12 +70,13 @@ pub fn plan_fertilize(
             remain[i] = remain[i].max(slot.remain);
         }
     }
+    // Fertilizers left out of `Fertilizers` are never bought or refilled, and run out on their own.
 
     let mut left = points;
     let mut added = Vec::new();
     let mut short_of = None;
     for (i, &kind) in KINDS.iter().enumerate() {
-        if add_missing && remain[i] == 0 {
+        if add_missing && wanted[i] && remain[i] == 0 {
             let cost = add_cost(kind, event);
             if left >= cost {
                 left -= cost;
@@ -83,14 +88,18 @@ pub fn plan_fertilize(
         }
     }
 
-    let low = remain.iter().any(|&r| r > 0 && r < REFILL_BELOW);
+    let wanted_left = |remain: &[u32; 4], i: usize| wanted[i] && remain[i] > 0;
+    let low = (0..4).any(|i| wanted_left(&remain, i) && remain[i] < REFILL_BELOW);
     let mut refilled = false;
     if force || low {
         let cost = refill_cost(event);
-        if left >= cost && remain.iter().any(|&r| r > 0 && r < MAX_REMAIN) {
+        if left >= cost && (0..4).any(|i| wanted_left(&remain, i) && remain[i] < MAX_REMAIN) {
             left -= cost;
-            for r in remain.iter_mut().filter(|r| **r > 0) {
-                *r = if *r < REFILL_BELOW { *r + REFILL_ADD } else { MAX_REMAIN };
+            for i in 0..4 {
+                if wanted_left(&remain, i) {
+                    let r = remain[i];
+                    remain[i] = if r < REFILL_BELOW { r + REFILL_ADD } else { MAX_REMAIN };
+                }
             }
             refilled = true;
         } else if left < cost {
@@ -160,21 +169,44 @@ pub fn collect(harvest: &mut [Item], items: &mut [Item]) -> Collected {
 mod tests {
     use super::*;
 
+    const ALL: [bool; 4] = [true; 4];
+
+    #[test]
+    fn only_wanted_fertilizers_are_bought_and_refilled() {
+        let slots = [
+            Fertilizer { kind: 2, remain: 3 },
+            Fertilizer { kind: 4, remain: 2 },
+            Fertilizer::default(),
+            Fertilizer::default(),
+        ];
+        let wanted = [true, false, false, true];
+        let plan = plan_fertilize(slots, 10_000, false, true, wanted, false).unwrap();
+        assert_eq!(plan.added, vec![8]);
+        assert!(plan.refilled);
+        assert_eq!(plan.cost, 500 + 600);
+        assert_eq!(plan.slots[0], Fertilizer { kind: 2, remain: 8 });
+        assert_eq!(plan.slots[1], Fertilizer { kind: 4, remain: 2 });
+        assert_eq!(plan.slots[2], Fertilizer { kind: 8, remain: 9 });
+        // An unwanted one running low doesn't start a refill.
+        let slots = ferts([9, 1, 9, 9]);
+        assert_eq!(plan_fertilize(slots, 10_000, false, true, [true, false, true, true], false), None);
+    }
+
     fn ferts(r: [u32; 4]) -> [Fertilizer; 4] {
         std::array::from_fn(|i| Fertilizer { kind: KINDS[i], remain: r[i] })
     }
 
     #[test]
     fn nothing_to_do_above_threshold() {
-        assert_eq!(plan_fertilize(ferts([9, 8, 7, 5]), 10_000, false, true, false), None);
+        assert_eq!(plan_fertilize(ferts([9, 8, 7, 5]), 10_000, false, true, ALL, false), None);
     }
 
     #[test]
     fn refills_when_one_runs_low() {
-        let plan = plan_fertilize(ferts([5, 5, 5, 4]), 10_000, false, true, false).unwrap();
+        let plan = plan_fertilize(ferts([5, 5, 5, 4]), 10_000, false, true, ALL, false).unwrap();
         assert_eq!(plan.slots, ferts([9, 9, 9, 9]));
         assert_eq!(plan.cost, 600);
-        let plan = plan_fertilize(ferts([4, 4, 4, 4]), 10_000, true, true, false).unwrap();
+        let plan = plan_fertilize(ferts([4, 4, 4, 4]), 10_000, true, true, ALL, false).unwrap();
         assert_eq!(plan.slots, ferts([9, 9, 9, 9]));
         assert_eq!(plan.cost, 300);
     }
@@ -187,7 +219,7 @@ mod tests {
             Fertilizer::default(),
             Fertilizer::default(),
         ];
-        let plan = plan_fertilize(slots, 10_000, false, true, false).unwrap();
+        let plan = plan_fertilize(slots, 10_000, false, true, ALL, false).unwrap();
         assert_eq!(plan.added, vec![4, 8]);
         assert_eq!(plan.slots, ferts([9, 9, 9, 9]));
         assert_eq!(plan.cost, 250 + 500 + 600);
@@ -195,7 +227,7 @@ mod tests {
 
     #[test]
     fn never_spends_points_it_does_not_have() {
-        let plan = plan_fertilize(ferts([4, 4, 4, 4]), 599, false, true, false).unwrap();
+        let plan = plan_fertilize(ferts([4, 4, 4, 4]), 599, false, true, ALL, false).unwrap();
         assert_eq!(plan.cost, 0);
         assert_eq!(plan.slots, ferts([4, 4, 4, 4]));
         assert_eq!(plan.short_of, Some(600));
@@ -209,19 +241,19 @@ mod tests {
             Fertilizer::default(),
             Fertilizer::default(),
         ];
-        let plan = plan_fertilize(slots, 10_000, false, false, false).unwrap();
+        let plan = plan_fertilize(slots, 10_000, false, false, ALL, false).unwrap();
         assert!(plan.added.is_empty());
         assert_eq!(plan.slots[0], Fertilizer { kind: 2, remain: 8 });
         assert_eq!(plan.slots[1], Fertilizer::default());
         assert_eq!(plan.cost, 600);
-        assert_eq!(plan_fertilize([Fertilizer::default(); 4], 10_000, false, false, false), None);
+        assert_eq!(plan_fertilize([Fertilizer::default(); 4], 10_000, false, false, ALL, false), None);
     }
 
     #[test]
     fn force_tops_up_to_max() {
-        let plan = plan_fertilize(ferts([9, 8, 6, 2]), 10_000, false, true, true).unwrap();
+        let plan = plan_fertilize(ferts([9, 8, 6, 2]), 10_000, false, true, ALL, true).unwrap();
         assert_eq!(plan.slots, ferts([9, 9, 9, 7]));
-        assert_eq!(plan_fertilize(ferts([9, 9, 9, 9]), 10_000, false, true, true), None);
+        assert_eq!(plan_fertilize(ferts([9, 9, 9, 9]), 10_000, false, true, ALL, true), None);
     }
 
     #[test]

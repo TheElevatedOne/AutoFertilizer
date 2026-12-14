@@ -117,6 +117,8 @@ pub struct Settings {
     pub event: bool,
     /// Whether to buy the fertilizers a hunter doesn't have.
     pub add_missing: bool,
+    /// Which of `farm::KINDS` to buy and refill.
+    pub wanted: [bool; 4],
     /// The most seconds a slot's playtime can go up between two checks and count as being played.
     /// A save being loaded makes it jump by far more.
     pub max_step: u32,
@@ -338,7 +340,7 @@ impl Tracker {
             return;
         };
         let current = to_fertilizers(entries);
-        let Some(plan) = farm::plan_fertilize(current, points, settings.event, settings.add_missing, force) else {
+        let Some(plan) = farm::plan_fertilize(current, points, settings.event, settings.add_missing, settings.wanted, force) else {
             if force {
                 log(format!("fertilizer already full: {}", fertilizer_list(&current)));
             }
@@ -489,7 +491,7 @@ mod tests {
 
     fn tick(t: &mut Tracker, m: &mut Fake, cmd: Option<Command>) -> Vec<String> {
         let mut lines = Vec::new();
-        let settings = Settings { event: false, add_missing: true, max_step: 20 };
+        let settings = Settings { event: false, add_missing: true, wanted: [true; 4], max_step: 20 };
         let roots = Roots { save: ROOT, quest: Some(QUEST_ROOT) };
         t.tick(m, roots, settings, cmd, &mut |l| lines.push(l));
         lines

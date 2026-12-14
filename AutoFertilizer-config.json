@@ -2,5 +2,6 @@
     "CheckRate": 5000,
     "Event": false,
     "AddMissing": true,
-    "HubOnly": true
+    "HubOnly": true,
+    "Fertilizers": ["Plant", "Fungi", "BugHoney", "Growth"]
 }

@@ -1,6 +1,6 @@
 [package]
 name = "AutoFertilizer"
-version = "1.2.1"
+version = "1.3.0"
 edition = "2024"
 description = "Monster Hunter: World plugin for Stracker's Loader: collects the Botanical Research harvest box and keeps fertilizer topped up"
 publish = false

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0
+
+- Added: `Fertilizers` picks which fertilizers the mod buys and refills, so you don't spend research points on
+  ones your crops don't use. For example `["Plant", "Growth"]` while you only grow plants. The default is all
+  four, as before. An existing `AutoFertilizer-config.json` without the key keeps all four.
+
 ## 1.2.1
 
 - Changed: the project is now called AutoFertilizer, without "Plugin", and lives at
