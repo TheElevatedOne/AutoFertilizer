@@ -17,6 +17,18 @@ use crate::farm::{self, Fertilizer, Item};
 /// Static pointer in `MonsterHunterWorld.exe` to the object that holds the save data pointer.
 pub const SAVE_ROOT_RVA: usize = 0x501_3950;
 const SAVE_PTR_OFFSET: usize = 0xA8;
+/// Static pointer to the game's table of crops that can be cultivated, loaded from its data files.
+/// The harvest calculation (RVA 0xF28540) looks a plot's item up in it: entry count at `+0xB8`,
+/// array of entry pointers at `+0xC8`; an entry holds its category at `+0x08` and its item id at
+/// `+0x10`.
+pub const CROP_TABLE_RVA: usize = 0x501_2748;
+const CROP_COUNT: usize = 0xB8;
+const CROP_ENTRIES: usize = 0xC8;
+const CROP_CATEGORY: usize = 0x08;
+const CROP_ITEM: usize = 0x10;
+/// More than the game has, to stop on a garbage count.
+const CROP_MAX: u32 = 1000;
+
 /// Static pointer to `sQuest`, the game's quest manager.
 pub const QUEST_ROOT_RVA: usize = 0x500_ED30;
 /// `sQuest`'s quest state: 0 with no quest, 1 once one is set (posted or joined), then higher as it
@@ -33,6 +45,10 @@ const NAME_LEN: usize = 0x40;
 const RESEARCH_POINTS: usize = 0x98;
 const PLAYTIME: usize = 0xA0;
 const ITEM_BOX: usize = 0x3_8A10;
+/// The cultivation plots: item id (u32) and a second u32 per 16-byte entry, 0 for an empty plot.
+/// The Botanical Research screen reads them at RVA 0x112F120.
+const PLOTS: usize = 0x10_3030;
+const PLOT_SLOTS: usize = 4;
 const FERTILIZER: usize = 0x10_3070;
 const HARVEST_BOX: usize = FERTILIZER + 0x50;
 const ENTRY_SIZE: usize = 0x10;
@@ -97,6 +113,58 @@ fn to_fertilizers(entries: &[Item]) -> [Fertilizer; 4] {
     std::array::from_fn(|i| Fertilizer { kind: entries[i].id, remain: entries[i].count })
 }
 
+/// The fertilizer names in a wanted set, or "none".
+fn names(wanted: &[bool; 4]) -> String {
+    let list: Vec<&str> = (0..4).filter(|&i| wanted[i]).map(|i| farm::NAMES[i]).collect();
+    if list.is_empty() { "none".into() } else { list.join(", ") }
+}
+
+/// Which fertilizers the crops in the slot's plots use, and the planted items as text. A crop's
+/// category picks its harvest fertilizer, as in the game's harvest calculation: 1 plant, 2 bug and
+/// honey, 3 fungi. Growth Up speeds every crop, so it's wanted whenever anything is planted. None
+/// when the crop table can't be read.
+fn crops_wanted(mem: &impl Memory, crops: usize, base: usize) -> Option<([bool; 4], Vec<String>)> {
+    let table = mem.read_u64(crops)? as usize;
+    if table == 0 {
+        return None;
+    }
+    let count = mem.read_u32(table + CROP_COUNT)?;
+    let entries = mem.read_u64(table + CROP_ENTRIES)? as usize;
+    if count == 0 || count > CROP_MAX || entries == 0 {
+        return None;
+    }
+    let mut category = std::collections::HashMap::new();
+    for i in 0..count as usize {
+        let entry = mem.read_u64(entries + i * 8)? as usize;
+        if entry != 0 {
+            category.insert(mem.read_u32(entry + CROP_ITEM)?, mem.read_u32(entry + CROP_CATEGORY)?);
+        }
+    }
+    let mut wanted = [false; 4];
+    let mut planted = Vec::new();
+    for p in 0..PLOT_SLOTS {
+        let item = mem.read_u32(base + PLOTS + p * ENTRY_SIZE)?;
+        if item == 0 {
+            continue;
+        }
+        wanted[3] = true;
+        let kind = match category.get(&item) {
+            Some(1) => Some(0),
+            Some(3) => Some(1),
+            Some(2) => Some(2),
+            _ => None,
+        };
+        match kind {
+            Some(k) => {
+                wanted[k] = true;
+                planted.push(format!("item {item} ({})", farm::NAMES[k]));
+            }
+            None => planted.push(format!("item {item} (unknown category {:?})", category.get(&item))),
+        }
+    }
+    Some((wanted, planted))
+}
+
 fn fertilizer_list(slots: &[Fertilizer; 4]) -> String {
     let list: Vec<String> =
         slots.iter().filter(|s| s.remain > 0).map(|s| format!("type {} x{}", s.kind, s.remain)).collect();
@@ -119,6 +187,9 @@ pub struct Settings {
     pub add_missing: bool,
     /// Which of `farm::KINDS` to buy and refill.
     pub wanted: [bool; 4],
+    /// The pointer to the crop table, to also buy the fertilizers the crops being grown use, or
+    /// `None` to go by `wanted` alone.
+    pub crops: Option<usize>,
     /// The most seconds a slot's playtime can go up between two checks and count as being played.
     /// A save being loaded makes it jump by far more.
     pub max_step: u32,
@@ -145,6 +216,8 @@ pub struct Tracker {
     quest_state: Option<u32>,
     fertilizer_total: Option<u32>,
     harvest_total: Option<u32>,
+    /// What the crops asked for at the last fertilizing, to log changes.
+    crops_wanted: Option<[bool; 4]>,
 }
 
 impl Tracker {
@@ -327,7 +400,7 @@ impl Tracker {
     }
 
     fn fertilize(
-        &self,
+        &mut self,
         mem: &mut impl Memory,
         base: usize,
         entries: &[Item],
@@ -340,7 +413,26 @@ impl Tracker {
             return;
         };
         let current = to_fertilizers(entries);
-        let Some(plan) = farm::plan_fertilize(current, points, settings.event, settings.add_missing, settings.wanted, force) else {
+        let mut wanted = settings.wanted;
+        if let Some(crops) = settings.crops {
+            let found = crops_wanted(mem, crops, base);
+            let by_crops = found.as_ref().map_or([true; 4], |(w, _)| *w);
+            if self.crops_wanted != Some(by_crops) {
+                match &found {
+                    Some((w, planted)) => log(format!(
+                        "crops: {}, so fertilizers used: {}",
+                        if planted.is_empty() { "nothing planted".to_owned() } else { planted.join(", ") },
+                        names(w)
+                    )),
+                    None => log("crops: can't read the crop table, so all four fertilizers are used".into()),
+                }
+                self.crops_wanted = Some(by_crops);
+            }
+            for (w, c) in wanted.iter_mut().zip(by_crops) {
+                *w |= c;
+            }
+        }
+        let Some(plan) = farm::plan_fertilize(current, points, settings.event, settings.add_missing, wanted, force) else {
             if force {
                 log(format!("fertilizer already full: {}", fertilizer_list(&current)));
             }
@@ -490,11 +582,67 @@ mod tests {
     }
 
     fn tick(t: &mut Tracker, m: &mut Fake, cmd: Option<Command>) -> Vec<String> {
+        tick_with(t, m, cmd, [true; 4], None)
+    }
+
+    fn tick_with(t: &mut Tracker, m: &mut Fake, cmd: Option<Command>, wanted: [bool; 4], crops: Option<usize>) -> Vec<String> {
         let mut lines = Vec::new();
-        let settings = Settings { event: false, add_missing: true, wanted: [true; 4], max_step: 20 };
+        let settings = Settings { event: false, add_missing: true, wanted, crops, max_step: 20 };
         let roots = Roots { save: ROOT, quest: Some(QUEST_ROOT) };
         t.tick(m, roots, settings, cmd, &mut |l| lines.push(l));
         lines
+    }
+
+    const CROPS_ROOT: usize = 0x5000;
+    const CROPS: usize = 0x6000;
+    const CROP_ARRAY: usize = 0x7000;
+
+    impl Fake {
+        /// A crop table of (item, category) and the plots of slot `s`.
+        fn set_crops(&mut self, table: &[(u32, u32)], s: usize, plots: &[u32]) {
+            self.write(CROPS_ROOT, &(CROPS as u64).to_le_bytes());
+            self.write_u32(CROPS + CROP_COUNT, table.len() as u32);
+            self.write(CROPS + CROP_ENTRIES, &(CROP_ARRAY as u64).to_le_bytes());
+            for (i, &(item, cat)) in table.iter().enumerate() {
+                let entry = 0x8000 + i * 0x40;
+                self.write(CROP_ARRAY + i * 8, &(entry as u64).to_le_bytes());
+                self.write_u32(entry + CROP_ITEM, item);
+                self.write_u32(entry + CROP_CATEGORY, cat);
+            }
+            for (p, &item) in plots.iter().enumerate() {
+                self.write_u32(Self::slot(s) + PLOTS + p * ENTRY_SIZE, item);
+            }
+        }
+    }
+
+    #[test]
+    fn buys_only_what_the_crops_use() {
+        let mut m = Fake::new();
+        m.set_ferts(1, [0, 0, 0, 0]);
+        m.write_u32(Fake::slot(1) + RESEARCH_POINTS, 10_000);
+        m.set_crops(&[(10, 1), (20, 2), (30, 3)], 1, &[10, 0, 10]);
+        m.set_index(1);
+        let mut t = Tracker::default();
+        tick_with(&mut t, &mut m, None, [false; 4], Some(CROPS_ROOT));
+        m.tick_playtime(1);
+        let lines = tick_with(&mut t, &mut m, None, [false; 4], Some(CROPS_ROOT));
+        assert!(lines.iter().any(|l| l.contains("fertilizers used: Plant, Growth")), "{lines:?}");
+        let kinds: Vec<u32> = (0..4).map(|i| m.get(Fake::slot(1) + FERTILIZER + i * ENTRY_SIZE).0).collect();
+        assert_eq!(kinds, vec![2, 8, 0, 0]);
+        assert_eq!(m.read_u32(Fake::slot(1) + RESEARCH_POINTS), Some(10_000 - 250 - 500 - 600));
+    }
+
+    #[test]
+    fn crop_categories_pick_the_harvest_fertilizer() {
+        let mut m = Fake::new();
+        m.set_crops(&[(10, 1), (20, 2), (30, 3)], 0, &[20, 30]);
+        let (w, _) = crops_wanted(&m, CROPS_ROOT, Fake::slot(0)).unwrap();
+        assert_eq!(w, [false, true, true, true]);
+        m.set_crops(&[(10, 1)], 0, &[0, 0, 0, 0]);
+        assert_eq!(crops_wanted(&m, CROPS_ROOT, Fake::slot(0)).unwrap().0, [false; 4]);
+        // No table yet: unknown.
+        let m = Fake::new();
+        assert!(crops_wanted(&m, CROPS_ROOT, Fake::slot(0)).is_none());
     }
 
     #[test]

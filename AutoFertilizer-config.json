@@ -3,5 +3,5 @@
     "Event": false,
     "AddMissing": true,
     "HubOnly": true,
-    "Fertilizers": ["Plant", "Fungi", "BugHoney", "Growth"]
+    "Fertilizers": ["Auto"]
 }

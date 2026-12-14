@@ -7,6 +7,8 @@ use serde::Deserialize;
 
 const DEFAULT_CONFIG: &str = include_str!("../AutoFertilizer-config.json");
 const MIN_CHECK_RATE: u64 = 500;
+/// The `Fertilizers` entry that adds what the crops being grown use.
+pub const AUTO: &str = "Auto";
 
 #[derive(Deserialize)]
 #[serde(default, rename_all = "PascalCase")]
@@ -19,7 +21,8 @@ pub struct Config {
     pub add_missing: bool,
     /// Check only while no quest is set, so nothing is read during a hunt.
     pub hub_only: bool,
-    /// The fertilizers to buy and refill, by name. Others are left to run out.
+    /// The fertilizers to buy and refill, by name, and `Auto` for those the crops being grown use.
+    /// Others are left to run out.
     pub fertilizers: Vec<String>,
     // `Toggle` is in the original file but the original never read it, so it's ignored here too.
 }
@@ -31,7 +34,7 @@ impl Default for Config {
             event: false,
             add_missing: true,
             hub_only: true,
-            fertilizers: crate::farm::NAMES.map(String::from).to_vec(),
+            fertilizers: vec![AUTO.to_owned()],
         }
     }
 }
@@ -62,10 +65,13 @@ impl Config {
             .fertilizers
             .iter()
             .filter_map(|name| {
-                let found = crate::farm::NAMES.iter().find(|n| n.eq_ignore_ascii_case(name.trim()));
+                let found = crate::farm::NAMES
+                    .iter()
+                    .chain(std::iter::once(&AUTO))
+                    .find(|n| n.eq_ignore_ascii_case(name.trim()));
                 if found.is_none() {
                     problems.push(format!(
-                        "config: Fertilizers has \"{name}\", which isn't one of {}; it's ignored",
+                        "config: Fertilizers has \"{name}\", which isn't one of {}, {AUTO}; it's ignored",
                         crate::farm::NAMES.join(", ")
                     ));
                 }
@@ -76,7 +82,12 @@ impl Config {
         (config, problems)
     }
 
-    /// Which of `farm::KINDS` the config asks for.
+    /// Whether `Fertilizers` has `Auto`.
+    pub fn auto(&self) -> bool {
+        self.fertilizers.iter().any(|n| n == AUTO)
+    }
+
+    /// Which of `farm::KINDS` the config names.
     pub fn wanted(&self) -> [bool; 4] {
         std::array::from_fn(|i| self.fertilizers.iter().any(|n| n == crate::farm::NAMES[i]))
     }

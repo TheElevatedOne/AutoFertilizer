@@ -83,7 +83,7 @@ missing, and reads it at game start.
 | `Event` | `false` | Half prices, for when the game's event discounts fertilizer. The original's file had `true` |
 | `AddMissing` | `true` | Buy the fertilizers the hunter doesn't have. With `false` only the ones in use are refilled |
 | `HubOnly` | `true` | Check the save only while no quest is set. With `false` it's checked during quests too |
-| `Fertilizers` | `["Plant", "Fungi", "BugHoney", "Growth"]` | The fertilizers to buy and refill: Plant Harvest Up, Fungi Harvest Up, Bug/Honey Harvest Up, Growth Up. Leave out the ones your crops don't need, for example `["Plant", "Growth"]` while you only grow plants. Those left out are never bought and run out on their own |
+| `Fertilizers` | `["Auto"]` | The fertilizers to buy and refill. `Auto` picks them from what's planted: Plant, Fungi or Bug/Honey Harvest Up for each crop's kind, and Growth Up whenever anything is planted, so nothing is bought with empty plots. Names add fertilizers on top: `Plant`, `Fungi`, `BugHoney`, `Growth`. `["Plant", "Fungi", "BugHoney", "Growth"]` keeps all four, as the original did. Fertilizers not picked are never bought and run out on their own |
 
 `Toggle` from the original's file is ignored, as the original ignored it.
 
@@ -116,10 +116,18 @@ the game keeps in memory: a pointer at RVA `0x5013950` leads to an object with t
 | Research points | `0x98` |
 | Playtime, seconds | `0xA0` |
 | Item box, 200 entries | `0x38A10` |
+| Cultivation plots, 4 entries (item id) | `0x103030` |
 | Fertilizer, 4 entries | `0x103070` |
 | Harvest box, 50 entries | `0x1030C0` |
 
 Entries are 16 bytes: an id, a count, and 8 bytes the plugin leaves alone.
+
+With `Auto`, it looks each planted item up in the game's crop table, which it loads from its data files: a pointer
+at RVA `0x5012748`, entry count at `+0xB8`, entry pointers at `+0xC8`, and in each entry the category at `+0x08`
+and the item id at `+0x10`. The game's harvest calculation (RVA `0xF28540`) pairs categories with fertilizers:
+1 with Plant Harvest Up, 2 with Bug/Honey Harvest Up, 3 with Fungi Harvest Up. Fertilizer ids are 1–8, small and
+large of each in that order with Growth Up last; the plugin uses the large ones, 2, 4, 6 and 8. If the table can't
+be read, all four are used and the log says so.
 
 A return from a quest shows as the fertilizers' quests going down, or as more items in the harvest box. The plugin
 then fertilizes and collects while holding the slot's critical section, the one the game's menus take when they

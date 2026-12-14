@@ -29,7 +29,7 @@ mod plugin {
     use crate::{
         config::Config,
         console::{Console, Request},
-        game::{Memory, QUEST_ROOT_RVA, Roots, SAVE_ROOT_RVA, Settings, Tracker},
+        game::{CROP_TABLE_RVA, Memory, QUEST_ROOT_RVA, Roots, SAVE_ROOT_RVA, Settings, Tracker},
         log,
     };
 
@@ -94,7 +94,13 @@ mod plugin {
 
             // Twice the time between checks, and some more for a slow frame or a loading screen.
             let max_step = (config.check_rate / 1000 * 2 + 10).min(u32::MAX as u64) as u32;
-            let settings = Settings { event: config.event, add_missing: config.add_missing, wanted: config.wanted(), max_step };
+            let settings = Settings {
+                event: config.event,
+                add_missing: config.add_missing,
+                wanted: config.wanted(),
+                crops: config.auto().then_some(base + CROP_TABLE_RVA),
+                max_step,
+            };
             let mut lines = Vec::new();
             let result = panic::catch_unwind(AssertUnwindSafe(|| {
                 let roots = Roots { save: base + SAVE_ROOT_RVA, quest: config.hub_only.then_some(base + QUEST_ROOT_RVA) };

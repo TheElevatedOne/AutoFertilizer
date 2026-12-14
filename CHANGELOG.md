@@ -2,9 +2,12 @@
 
 ## 1.3.0
 
-- Added: `Fertilizers` picks which fertilizers the mod buys and refills, so you don't spend research points on
-  ones your crops don't use. For example `["Plant", "Growth"]` while you only grow plants. The default is all
-  four, as before. An existing `AutoFertilizer-config.json` without the key keeps all four.
+- Added: `Fertilizers` picks which fertilizers the mod buys and refills, so research points aren't spent on ones
+  your crops don't use. The default `["Auto"]` reads what's planted and buys the matching harvest fertilizer for
+  each crop, plus Growth Up while anything grows. Before, all four were always bought. Names such as `"Plant"`
+  add fertilizers on top; `["Plant", "Fungi", "BugHoney", "Growth"]` keeps the old behaviour. An existing
+  `AutoFertilizer-config.json` without the key gets `Auto`. The log says what's planted and which fertilizers
+  that means.
 
 ## 1.2.1
 
